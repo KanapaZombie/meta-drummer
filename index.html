@@ -1,0 +1,797 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>meta-drummer — IDM glitch percussion generator</title>
+<style>
+  :root{
+    --bg:#0d0f12; --panel:#14171c; --panel2:#1a1e25; --line:#262c36;
+    --txt:#c9d2dd; --dim:#6b7684; --acc:#31e0a0; --acc2:#e0b431; --hot:#ff5f66;
+  }
+  *{box-sizing:border-box; margin:0; padding:0;}
+  body{background:var(--bg); color:var(--txt); font:13px/1.45 "Segoe UI",system-ui,sans-serif; padding:14px;}
+  h1{font-size:15px; letter-spacing:2px; color:var(--acc); text-transform:uppercase;}
+  h1 span{color:var(--dim); font-weight:normal; letter-spacing:0; text-transform:none; font-size:12px;}
+  section{background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:10px 12px; margin-bottom:10px;}
+  section>h2{font-size:10px; letter-spacing:2px; text-transform:uppercase; color:var(--dim); margin-bottom:8px;}
+  button{background:var(--panel2); color:var(--txt); border:1px solid var(--line); border-radius:4px;
+    padding:5px 12px; cursor:pointer; font:inherit;}
+  button:hover{border-color:var(--acc); color:var(--acc);}
+  button.primary{background:var(--acc); color:#06281c; border-color:var(--acc); font-weight:600;}
+  button.primary:hover{filter:brightness(1.1); color:#06281c;}
+  button.on{border-color:var(--acc); color:var(--acc);}
+  button.mini{padding:2px 7px; font-size:11px;}
+  input[type=number], select{background:var(--panel2); border:1px solid var(--line); color:var(--txt);
+    border-radius:4px; padding:4px 6px; font:inherit; width:64px;}
+  input[type=range]{-webkit-appearance:none; appearance:none; width:90px; height:14px; background:transparent; cursor:pointer; vertical-align:middle;}
+  input[type=range]::-webkit-slider-runnable-track{height:4px; background:var(--line); border-radius:2px;}
+  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none; width:11px; height:11px; border-radius:50%;
+    background:var(--acc); margin-top:-3.5px;}
+  input[type=range]::-moz-range-track{height:4px; background:var(--line); border-radius:2px;}
+  input[type=range]::-moz-range-thumb{width:11px; height:11px; border:none; border-radius:50%; background:var(--acc);}
+  input[type=checkbox]{accent-color:var(--acc);}
+  .row{display:flex; flex-wrap:wrap; gap:10px 18px; align-items:center;}
+  .ctl{display:flex; align-items:center; gap:6px; white-space:nowrap;}
+  .ctl label{color:var(--dim); font-size:11px; min-width:52px; text-align:right;}
+  .chan{display:flex; align-items:center; gap:10px; padding:5px 0; border-top:1px solid var(--line);}
+  .chan:first-child{border-top:none;}
+  .chan .name{width:64px; font-weight:600; letter-spacing:1px; font-size:12px;}
+  .steps{display:flex; gap:3px; flex-wrap:wrap;}
+  .step{width:24px; height:24px; border-radius:3px; border:1px solid var(--line); background:#101317; cursor:pointer; padding:0;}
+  .step.q{border-color:#39424f;}
+  .step.p1{background:#173a30;}
+  .step.p2{background:#1f6b52;}
+  .step.p3{background:#28a87c;}
+  .step.p4{background:var(--acc);}
+  .step.ph{outline:2px solid var(--acc2); outline-offset:-1px;}
+  .hint{color:var(--dim); font-size:11px; margin-top:6px;}
+  #status{color:var(--acc2); min-height:18px; font-size:12px;}
+  .exportgrid{display:flex; flex-wrap:wrap; gap:6px; align-items:center;}
+</style>
+</head>
+<body>
+
+<h1>meta-drummer <span>· IDM glitch percussion generator</span></h1>
+
+<section>
+  <h2>Transport</h2>
+  <div class="row">
+    <div class="ctl"><label>BPM</label><input type="number" id="bpm" min="60" max="220" value="132"></div>
+    <button class="primary" id="playBtn">▶ Play</button>
+    <button id="stopBtn">■ Stop</button>
+    <button id="resetBtn">⟲ Reset</button>
+    <button id="randBtn">⚄ Randomize</button>
+    <div class="ctl"><label>Steps</label>
+      <select id="len"><option value="16">16</option><option value="32">32</option></select></div>
+    <div class="ctl"><label>Swing</label><input type="range" id="swing" min="0" max="100" value="0"></div>
+    <div class="ctl"><label>Human</label><input type="range" id="human" min="0" max="100" value="15"></div>
+    <div class="ctl"><label>Seed</label><input type="number" id="seed" min="0" max="999999" value="1337"></div>
+  </div>
+</section>
+
+<section>
+  <h2>Glitch Engine <span style="float:right;color:var(--dim);text-transform:none;letter-spacing:0">probabilistic slice FX — Glitch2 style</span></h2>
+  <div id="fx" class="row"></div>
+</section>
+
+<section>
+  <h2>Sequencer <span style="float:right;color:var(--dim);text-transform:none;letter-spacing:0">click: prob 100→75→50→25→off · right-click: clear</span></h2>
+  <div id="seq"></div>
+</section>
+
+<section>
+  <h2>Master</h2>
+  <div class="row">
+    <div class="ctl"><label>Drive</label><input type="range" id="drive" min="0" max="100" value="15"></div>
+    <div class="ctl"><label>Delay</label><input type="checkbox" id="dlyOn"></div>
+    <div class="ctl"><label>Dly Mix</label><input type="range" id="dlyMix" min="0" max="100" value="20"></div>
+    <div class="ctl"><label>Limiter</label><span style="color:var(--acc)">-3 dB ceiling, always on</span></div>
+  </div>
+</section>
+
+<section>
+  <h2>Export</h2>
+  <div class="row">
+    <div class="ctl"><label>Bars</label>
+      <select id="bars"><option value="1">1</option><option value="2">2</option><option value="4">4</option><option value="8">8</option></select></div>
+    <div class="exportgrid">
+      <button class="primary" id="expMix">Export Mix · 48 kHz / 24-bit stereo</button>
+      <button id="expKick">Kick · 44.1k/16 mono</button>
+      <button id="expSnare">Snare</button>
+      <button id="expHat">Hi-Hat</button>
+      <button id="expCym">Cymbal</button>
+    </div>
+  </div>
+  <div id="status"></div>
+  <div class="hint">Exports reproduce exactly what you hear: the Seed drives all probability and glitch rolls, deterministically.</div>
+</section>
+
+<script>
+'use strict';
+
+/* ============================== constants & state ============================== */
+
+const CHS = ['kick', 'snare', 'hat', 'cym'];
+const CH_INFO = {
+  kick:  { label: 'KICK',   vol: 0.9  },
+  snare: { label: 'SNARE',  vol: 0.8  },
+  hat:   { label: 'HI-HAT', vol: 0.5  },
+  cym:   { label: 'CYMBAL', vol: 0.45 }
+};
+const PROBS = [0, 0.25, 0.5, 0.75, 1];
+const FX = [
+  { id: 'stutter', label: 'Stutter' },
+  { id: 'retrig',  label: 'Retrig'  },
+  { id: 'gate',    label: 'Gate'    },
+  { id: 'ring',    label: 'Ring'    },
+  { id: 'crush',   label: 'Crush'   }
+];
+
+const state = {
+  bpm: 132, steps: 16, swing: 0, humanize: 0.15, seed: 1337,
+  ch: {}, fx: {},
+  master: { drive: 0.15, delayOn: false, delayMix: 0.2 }
+};
+for (const ch of CHS) {
+  state.ch[ch] = {
+    steps: Array.from({ length: 32 }, () => ({ p: 0 })),
+    mute: false, solo: false,
+    vol: CH_INFO[ch].vol, tune: 0.5, decay: 0.5, tone: 0.5
+  };
+}
+for (const f of FX) state.fx[f.id] = { on: false, p: 0.15, depth: 0.5 };
+
+/* ============================== utilities ============================== */
+
+const $ = s => document.querySelector(s);
+
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+
+function stepRng(loop, i) {
+  return mulberry32((state.seed * 374761393 + loop * 668265263 + i * 1274126177) >>> 0);
+}
+
+function sixteenth() { return 60 / state.bpm / 4; }
+
+function driveCurve(amount) {
+  const k = 1 + amount * 15, n = 1024, curve = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const x = (i / (n - 1)) * 2 - 1;
+    curve[i] = Math.tanh(k * x) / Math.tanh(k);
+  }
+  return curve;
+}
+
+function makeNoise(ctx) {
+  const buf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  return buf;
+}
+
+/* ============================== audio graph ============================== */
+
+const WORKLET_SRC = `
+class Crusher extends AudioWorkletProcessor {
+  static get parameterDescriptors() {
+    return [{ name: 'amount', defaultValue: 0.5, minValue: 0, maxValue: 1 }];
+  }
+  constructor() {
+    super();
+    this.cnt = [];
+    this.holdV = [];
+  }
+  process(inputs, outputs, params) {
+    const inp = inputs[0], out = outputs[0], amt = params.amount[0];
+    const bits = Math.max(2, 16 - amt * 13);
+    const lv = Math.pow(2, bits);
+    const hold = Math.max(1, Math.round(1 + amt * 20));
+    if (!inp || !inp.length) { for (const o of out) o.fill(0); return true; }
+    for (let c = 0; c < out.length; c++) {
+      if (this.cnt[c] === undefined) { this.cnt[c] = 0; this.holdV[c] = 0; }
+      const src = inp[Math.min(c, inp.length - 1)], dst = out[c];
+      for (let s = 0; s < dst.length; s++) {
+        if (this.cnt[c] % hold === 0) this.holdV[c] = Math.round(src[s] * lv) / lv;
+        dst[s] = this.holdV[c];
+        this.cnt[c]++;
+      }
+    }
+    return true;
+  }
+}
+registerProcessor('crusher', Crusher);
+`;
+
+async function buildGraph(ctx) {
+  const g = { ctx, soloChannel: null };
+
+  g.bus = ctx.createGain(); g.bus.gain.value = 0.9;
+  g.drive = ctx.createWaveShaper();
+  g.drive.curve = driveCurve(state.master.drive);
+  g.drive.oversample = '2x';
+  g.lim = ctx.createDynamicsCompressor();
+  g.lim.threshold.value = -3; g.lim.knee.value = 0; g.lim.ratio.value = 20;
+  g.lim.attack.value = 0.002; g.lim.release.value = 0.12;
+  g.bus.connect(g.drive); g.drive.connect(g.lim); g.lim.connect(ctx.destination);
+
+  g.send = ctx.createGain(); g.send.gain.value = state.master.delayOn ? state.master.delayMix : 0;
+  g.dly = ctx.createDelay(2.0); g.dly.delayTime.value = (60 / state.bpm) / 2;
+  g.fb = ctx.createGain(); g.fb.gain.value = 0.35;
+  g.bus.connect(g.send); g.send.connect(g.dly);
+  g.dly.connect(g.fb); g.fb.connect(g.dly);
+  g.dly.connect(g.drive);
+
+  g.chIn = {};
+  for (const ch of CHS) {
+    const n = ctx.createGain();
+    n.connect(g.bus);
+    g.chIn[ch] = n;
+  }
+  applyMix(g);
+
+  g.ringIn = ctx.createGain();
+  g.ringGain = ctx.createGain(); g.ringGain.gain.value = 0;
+  g.ringOsc = ctx.createOscillator();
+  g.ringOsc.frequency.value = ringFreq();
+  g.ringOsc.connect(g.ringGain.gain);
+  g.ringIn.connect(g.ringGain); g.ringGain.connect(g.bus);
+  g.ringOsc.start();
+
+  const blob = new Blob([WORKLET_SRC], { type: 'application/javascript' });
+  await ctx.audioWorklet.addModule(URL.createObjectURL(blob));
+  g.crusher = new AudioWorkletNode(ctx, 'crusher');
+  g.crusher.parameters.get('amount').value = state.fx.crush.depth;
+  g.crushIn = ctx.createGain();
+  g.crushIn.connect(g.crusher); g.crusher.connect(g.bus);
+
+  g.noise = makeNoise(ctx);
+  return g;
+}
+
+function ringFreq() { return 40 * Math.pow(2, state.fx.ring.depth * 5); }
+
+function applyMix(g) {
+  const anySolo = CHS.some(c => state.ch[c].solo);
+  for (const ch of CHS) {
+    let v = state.ch[ch].vol;
+    if (g.soloChannel) {
+      v = (ch === g.soloChannel) ? state.ch[ch].vol : 0;
+    } else if (anySolo) {
+      v = state.ch[ch].solo ? v : 0;
+    } else if (state.ch[ch].mute) {
+      v = 0;
+    }
+    g.chIn[ch].gain.value = v;
+  }
+}
+
+/* ============================== drum synthesis (Microtonic-inspired) ============================== */
+
+function trig(g, ch, when, vel, pm, dest) {
+  if (ch === 'kick') vKick(g, when, vel, pm, dest);
+  else if (ch === 'snare') vSnare(g, when, vel, pm, dest);
+  else if (ch === 'hat') vHat(g, when, vel, pm, dest);
+  else vCym(g, when, vel, pm, dest);
+}
+
+function vKick(g, when, vel, pm, dest) {
+  const c = g.ctx, p = state.ch.kick;
+  const dur = 0.1 + 0.45 * p.decay;
+  const o = c.createOscillator(); o.type = 'sine';
+  const f0 = (120 + 200 * p.tune) * pm;
+  o.frequency.setValueAtTime(f0 * 2.5, when);
+  o.frequency.exponentialRampToValueAtTime(f0, when + 0.015);
+  o.frequency.exponentialRampToValueAtTime(38 * pm, when + dur);
+  const env = c.createGain();
+  env.gain.setValueAtTime(vel * 1.15, when);
+  env.gain.exponentialRampToValueAtTime(0.001, when + dur);
+  o.connect(env); env.connect(dest);
+  o.start(when); o.stop(when + dur + 0.02);
+
+  const n = c.createBufferSource(); n.buffer = g.noise;
+  const nf = c.createBiquadFilter(); nf.type = 'bandpass';
+  nf.frequency.value = 2500 * pm; nf.Q.value = 1;
+  const ne = c.createGain();
+  ne.gain.setValueAtTime(vel * (0.25 + 0.5 * p.tone), when);
+  ne.gain.exponentialRampToValueAtTime(0.001, when + 0.02);
+  n.connect(nf); nf.connect(ne); ne.connect(dest);
+  n.start(when); n.stop(when + 0.03);
+}
+
+function vSnare(g, when, vel, pm, dest) {
+  const c = g.ctx, p = state.ch.snare;
+  const dec = 0.08 + 0.22 * p.decay;
+  const o = c.createOscillator(); o.type = 'triangle';
+  o.frequency.setValueAtTime((175 + 130 * p.tune) * pm, when);
+  o.frequency.exponentialRampToValueAtTime(120 * pm, when + dec);
+  const oe = c.createGain();
+  oe.gain.setValueAtTime(vel * 0.8, when);
+  oe.gain.exponentialRampToValueAtTime(0.001, when + dec * 0.7);
+  o.connect(oe); oe.connect(dest);
+  o.start(when); o.stop(when + dec);
+
+  const n = c.createBufferSource(); n.buffer = g.noise;
+  const f = c.createBiquadFilter(); f.type = 'bandpass';
+  f.frequency.value = (1000 + 3500 * p.tone) * Math.sqrt(pm); f.Q.value = 0.7;
+  const e = c.createGain();
+  e.gain.setValueAtTime(vel, when);
+  e.gain.exponentialRampToValueAtTime(0.001, when + dec);
+  n.connect(f); f.connect(e); e.connect(dest);
+  n.start(when); n.stop(when + dec + 0.02);
+}
+
+function vHat(g, when, vel, pm, dest) {
+  const c = g.ctx, p = state.ch.hat;
+  const dec = 0.03 + 0.09 * p.decay;
+  const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 7000;
+  const e = c.createGain();
+  e.gain.setValueAtTime(vel * 0.55, when);
+  e.gain.exponentialRampToValueAtTime(0.001, when + dec);
+  hp.connect(e); e.connect(dest);
+  const base = (310 + 300 * p.tune) * pm;
+  const ratios = [1, 1.34, 1.75, 2.12, 2.67, 3.19];
+  for (const r of ratios) {
+    const o = c.createOscillator(); o.type = 'square'; o.frequency.value = base * r;
+    const og = c.createGain(); og.gain.value = 1 / ratios.length;
+    o.connect(og); og.connect(hp);
+    o.start(when); o.stop(when + dec + 0.01);
+  }
+}
+
+function vCym(g, when, vel, pm, dest) {
+  const c = g.ctx, p = state.ch.cym;
+  const dec = 0.35 + 1.1 * p.decay;
+  const bp = c.createBiquadFilter(); bp.type = 'bandpass';
+  bp.frequency.value = (4200 + 3200 * p.tone) * Math.sqrt(pm); bp.Q.value = 0.8;
+  const e = c.createGain();
+  e.gain.setValueAtTime(vel * 0.5, when);
+  e.gain.exponentialRampToValueAtTime(0.001, when + dec);
+  bp.connect(e); e.connect(dest);
+  const base = (190 + 210 * p.tune) * pm;
+  const ratios = [1, 1.42, 1.71, 2.05, 2.53, 2.87, 3.33, 3.71];
+  for (const r of ratios) {
+    const o = c.createOscillator(); o.type = 'square'; o.frequency.value = base * r;
+    const og = c.createGain(); og.gain.value = 0.5 / ratios.length;
+    o.connect(og); og.connect(bp);
+    o.start(when); o.stop(when + Math.min(dec, 1.2));
+  }
+  const n = c.createBufferSource(); n.buffer = g.noise; n.loop = true;
+  const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 8000;
+  const ne = c.createGain();
+  ne.gain.setValueAtTime(vel * 0.3, when);
+  ne.gain.exponentialRampToValueAtTime(0.001, when + dec * 0.8);
+  n.connect(hp); hp.connect(ne); ne.connect(dest);
+  n.start(when); n.stop(when + dec);
+}
+
+/* ============================== sequencer & glitch engine ============================== */
+
+function pickFx(rng) {
+  const on = [];
+  for (const f of FX) {
+    const fx = state.fx[f.id];
+    if (fx.on && rng() < fx.p) on.push(f.id);
+  }
+  if (!on.length) return null;
+  return on[Math.floor(rng() * on.length)];
+}
+
+function scheduleStep(g, i, when, loop) {
+  const rng = stepRng(loop, i);
+  const fxId = pickFx(rng);
+  for (const ch of CHS) {
+    const st = state.ch[ch].steps[i];
+    if (!st.p) continue;
+    if (rng() > st.p) continue;
+    let vel = 0.55 + 0.45 * st.p;
+    if (state.humanize > 0) vel *= 1 - rng() * state.humanize * 0.6;
+    let t = when;
+    if (state.humanize > 0) t += (rng() - 0.5) * state.humanize * 0.018;
+    fireVoice(g, ch, t, vel, fxId);
+  }
+}
+
+function fireVoice(g, ch, t, vel, fx) {
+  const six = sixteenth();
+  let dest = g.chIn[ch];
+  if (fx === 'ring') {
+    trig(g, ch, t, vel, 1, g.ringIn);
+    return;
+  }
+  if (fx === 'crush') {
+    trig(g, ch, t, vel, 1, g.crushIn);
+    return;
+  }
+  if (fx === 'retrig') {
+    const d = state.fx.retrig;
+    const n = 2 + Math.round(d.depth * 5);
+    const iv = six / (2 + Math.round(d.depth * 4));
+    for (let k = 0; k < n; k++) {
+      trig(g, ch, t + k * iv, vel * Math.pow(0.82, k), Math.pow(2, k * d.depth * 7 / 12), dest);
+    }
+    return;
+  }
+  if (fx === 'stutter') {
+    const d = state.fx.stutter;
+    const n = 2 + Math.round(d.depth * 6);
+    const iv = six / 2;
+    for (let k = 0; k < n; k++) {
+      trig(g, ch, t + k * iv, vel * Math.pow(0.9, k), 1, dest);
+    }
+    return;
+  }
+  if (fx === 'gate') {
+    const d = state.fx.gate;
+    const vg = g.ctx.createGain();
+    vg.connect(dest);
+    const rate = 8 + d.depth * 24;
+    const period = 1 / rate;
+    const chopDur = six * 2;
+    for (let k = 0; k * period < chopDur; k++) {
+      vg.gain.setValueAtTime(1, t + k * period);
+      vg.gain.setValueAtTime(0, t + (k + 0.5) * period);
+    }
+    trig(g, ch, t, vel, 1, vg);
+    return;
+  }
+  trig(g, ch, t, vel, 1, dest);
+}
+
+/* ============================== transport ============================== */
+
+let audio = null;
+let playing = false, curStep = 0, loopIdx = 0, nextTime = 0, timer = null;
+const LOOKAHEAD = 0.12, TICK_MS = 25;
+const drawQueue = [];
+let lastCol = -1;
+
+async function ensureAudio() {
+  if (audio) return audio;
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const g = await buildGraph(ctx);
+  audio = { ctx, g };
+  return audio;
+}
+
+function transportTick() {
+  const { ctx, g } = audio;
+  while (nextTime < ctx.currentTime + LOOKAHEAD) {
+    const t = nextTime + ((curStep % 2 === 1) ? state.swing * 0.5 * sixteenth() : 0);
+    scheduleStep(g, curStep, t, loopIdx);
+    drawQueue.push({ time: t, step: curStep });
+    nextTime += sixteenth();
+    curStep++;
+    if (curStep >= state.steps) { curStep = 0; loopIdx++; }
+  }
+}
+
+async function play() {
+  const a = await ensureAudio();
+  if (a.ctx.state === 'suspended') await a.ctx.resume();
+  if (playing) return;
+  playing = true;
+  loopIdx = 0;
+  nextTime = a.ctx.currentTime + 0.06;
+  timer = setInterval(transportTick, TICK_MS);
+  requestAnimationFrame(draw);
+}
+
+function stopPlayback() {
+  playing = false;
+  if (timer) { clearInterval(timer); timer = null; }
+  setPlayhead(-1);
+}
+
+function draw() {
+  if (!playing) return;
+  const { ctx } = audio;
+  while (drawQueue.length && drawQueue[0].time <= ctx.currentTime) {
+    setPlayhead(drawQueue.shift().step);
+  }
+  requestAnimationFrame(draw);
+}
+
+function setPlayhead(step) {
+  if (lastCol >= 0) {
+    for (const ch of CHS) {
+      const el = gridCells[ch] && gridCells[ch][lastCol];
+      if (el) el.classList.remove('ph');
+    }
+  }
+  lastCol = step;
+  if (step >= 0) {
+    for (const ch of CHS) {
+      const el = gridCells[ch] && gridCells[ch][step];
+      if (el) el.classList.add('ph');
+    }
+  }
+}
+
+/* ============================== export ============================== */
+
+async function renderPattern(chOnly, sampleRate, outCh, bars) {
+  const steps = state.steps, six = sixteenth();
+  const len = Math.ceil((bars * steps * six + 1.2) * sampleRate);
+  const ctx = new OfflineAudioContext(outCh, len, sampleRate);
+  const g = await buildGraph(ctx);
+  g.soloChannel = chOnly;
+  applyMix(g);
+  for (let loop = 0; loop < bars; loop++) {
+    for (let i = 0; i < steps; i++) {
+      const t = (loop * steps + i) * six + ((i % 2 === 1) ? state.swing * 0.5 * six : 0);
+      scheduleStep(g, i, t, loop);
+    }
+  }
+  return ctx.startRendering();
+}
+
+function encodeWav(buffer, bitDepth) {
+  const nCh = buffer.numberOfChannels, n = buffer.length, sr = buffer.sampleRate;
+  const bytes = bitDepth >> 3, dataSize = n * nCh * bytes;
+  const ab = new ArrayBuffer(44 + dataSize), dv = new DataView(ab);
+  const ws = (o, s) => { for (let i = 0; i < s.length; i++) dv.setUint8(o + i, s.charCodeAt(i)); };
+  ws(0, 'RIFF'); dv.setUint32(4, 36 + dataSize, true); ws(8, 'WAVE'); ws(12, 'fmt ');
+  dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, nCh, true);
+  dv.setUint32(24, sr, true); dv.setUint32(28, sr * nCh * bytes, true);
+  dv.setUint16(32, nCh * bytes, true); dv.setUint16(34, bitDepth, true);
+  ws(36, 'data'); dv.setUint32(40, dataSize, true);
+  const chans = [];
+  for (let c = 0; c < nCh; c++) chans.push(buffer.getChannelData(c));
+  let o = 44;
+  for (let i = 0; i < n; i++) {
+    for (let c = 0; c < nCh; c++) {
+      const v = Math.max(-1, Math.min(1, chans[c][i]));
+      if (bitDepth === 16) {
+        dv.setInt16(o, v < 0 ? v * 0x8000 : v * 0x7FFF, true); o += 2;
+      } else {
+        const s = Math.round(v < 0 ? v * 0x800000 : v * 0x7FFFFF);
+        dv.setUint8(o, s & 0xFF); dv.setUint8(o + 1, (s >> 8) & 0xFF); dv.setUint8(o + 2, (s >> 16) & 0xFF);
+        o += 3;
+      }
+    }
+  }
+  return new Blob([ab], { type: 'audio/wav' });
+}
+
+function saveWav(buffer, bitDepth, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(encodeWav(buffer, bitDepth));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+function setStatus(msg) { $('#status').textContent = msg; }
+
+async function exportMix() {
+  const bars = +$('#bars').value;
+  setStatus('Rendering full mix…');
+  try {
+    const buf = await renderPattern(null, 48000, 2, bars);
+    saveWav(buf, 24, `meta-drummer-mix-${state.bpm}bpm-${bars}bar.wav`);
+    setStatus('Mix exported: 48 kHz / 24-bit stereo WAV.');
+  } catch (e) { setStatus('Export failed: ' + e.message); }
+}
+
+async function exportChannel(ch) {
+  const bars = +$('#bars').value;
+  setStatus('Rendering ' + CH_INFO[ch].label.toLowerCase() + '…');
+  try {
+    const buf = await renderPattern(ch, 44100, 1, bars);
+    saveWav(buf, 16, `meta-drummer-${ch}-${state.bpm}bpm.wav`);
+    setStatus(CH_INFO[ch].label + ' exported: 44.1 kHz / 16-bit mono WAV.');
+  } catch (e) { setStatus('Export failed: ' + e.message); }
+}
+
+/* ============================== pattern generation ============================== */
+
+function randomize() {
+  const rng = mulberry32((Math.random() * 0x7fffffff) | 0);
+  for (const ch of CHS) {
+    const row = state.ch[ch].steps;
+    for (let i = 0; i < 32; i++) row[i].p = 0;
+    if (ch === 'kick') {
+      for (let i = 0; i < 32; i += 4) if (rng() < 0.85) row[i].p = 4;
+      for (let i = 0; i < 32; i++) if (row[i].p === 0 && rng() < 0.07) row[i].p = 1 + Math.floor(rng() * 3);
+    } else if (ch === 'snare') {
+      row[4].p = 4; row[12].p = 4;
+      if (rng() < 0.5) row[28].p = 3;
+      for (let i = 0; i < 32; i++) if (row[i].p === 0 && rng() < 0.06) row[i].p = 1;
+    } else if (ch === 'hat') {
+      for (let i = 0; i < 32; i += 2) row[i].p = 2 + Math.floor(rng() * 3);
+      for (let i = 1; i < 32; i += 2) if (rng() < 0.4) row[i].p = 1 + Math.floor(rng() * 2);
+    } else {
+      row[0].p = 3;
+      if (rng() < 0.6) row[8 + (rng() < 0.5 ? 0 : 16)].p = 3;
+      for (let i = 0; i < 32; i++) if (row[i].p === 0 && rng() < 0.05) row[i].p = 2;
+    }
+  }
+  buildGrid();
+}
+
+function resetPattern() {
+  for (const ch of CHS) for (let i = 0; i < 32; i++) state.ch[ch].steps[i].p = 0;
+  buildGrid();
+}
+
+/* ============================== UI ============================== */
+
+const gridCells = {};
+
+function mkRange(min, max, val, oninput) {
+  const r = document.createElement('input');
+  r.type = 'range'; r.min = min; r.max = max; r.value = Math.round(val * 100);
+  r.addEventListener('input', () => oninput(r.value / 100));
+  return r;
+}
+
+function buildFxUI() {
+  const wrap = $('#fx');
+  for (const f of FX) {
+    const s = state.fx[f.id];
+    const box = document.createElement('div');
+    box.className = 'ctl';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox'; cb.id = 'fx-' + f.id;
+    cb.addEventListener('change', () => { s.on = cb.checked; });
+    const lb = document.createElement('label');
+    lb.textContent = f.label;
+    lb.style.minWidth = '46px';
+    lb.appendChild(cb);
+    const pR = mkRange(0, 1, s.p, v => { s.p = v; });
+    const dR = mkRange(0, 1, s.depth, v => {
+      s.depth = v;
+      if (audio) {
+        if (f.id === 'ring') audio.g.ringOsc.frequency.value = ringFreq();
+        if (f.id === 'crush') audio.g.crusher.parameters.get('amount').value = v;
+      }
+    });
+    box.appendChild(lb);
+    const pl = document.createElement('span'); pl.className = 'ctl';
+    pl.innerHTML = '<label style="min-width:20px">P</label>';
+    box.appendChild(pl); box.appendChild(pR);
+    const dl = document.createElement('span');
+    dl.innerHTML = '<label style="min-width:20px">Dpt</label>';
+    box.appendChild(dl); box.appendChild(dR);
+    wrap.appendChild(box);
+  }
+}
+
+function buildSeqUI() {
+  const seq = $('#seq');
+  for (const ch of CHS) {
+    const s = state.ch[ch];
+    const row = document.createElement('div');
+    row.className = 'chan';
+    const name = document.createElement('div');
+    name.className = 'name'; name.textContent = CH_INFO[ch].label;
+    row.appendChild(name);
+
+    const m = document.createElement('button');
+    m.className = 'mini'; m.textContent = 'M';
+    m.addEventListener('click', () => {
+      s.mute = !s.mute; m.classList.toggle('on', s.mute);
+      if (audio) applyMix(audio.g);
+    });
+    const so = document.createElement('button');
+    so.className = 'mini'; so.textContent = 'S';
+    so.addEventListener('click', () => {
+      s.solo = !s.solo; so.classList.toggle('on', s.solo);
+      if (audio) applyMix(audio.g);
+    });
+    row.appendChild(m); row.appendChild(so);
+
+    row.appendChild(mkCtl('Vol', s.vol, v => { s.vol = v; if (audio) applyMix(audio.g); }));
+    row.appendChild(mkCtl('Tune', s.tune, v => { s.tune = v; }));
+    row.appendChild(mkCtl('Dec', s.decay, v => { s.decay = v; }));
+    row.appendChild(mkCtl('Tone', s.tone, v => { s.tone = v; }));
+
+    const steps = document.createElement('div');
+    steps.className = 'steps';
+    steps.id = 'steps-' + ch;
+    row.appendChild(steps);
+    seq.appendChild(row);
+  }
+  buildGrid();
+}
+
+function mkCtl(label, val, oninput) {
+  const d = document.createElement('span');
+  d.className = 'ctl';
+  d.innerHTML = '<label style="min-width:28px">' + label + '</label>';
+  d.appendChild(mkRange(0, 1, val, oninput));
+  return d;
+}
+
+function buildGrid() {
+  for (const ch of CHS) {
+    const wrap = $('#steps-' + ch);
+    wrap.innerHTML = '';
+    gridCells[ch] = [];
+    for (let i = 0; i < state.steps; i++) {
+      const b = document.createElement('button');
+      b.className = 'step' + (i % 4 === 0 ? ' q' : '');
+      b.title = CH_INFO[ch].label + ' step ' + (i + 1) + ' — click to cycle probability';
+      paint(b, state.ch[ch].steps[i].p);
+      b.addEventListener('click', () => {
+        const st = state.ch[ch].steps[i];
+        st.p = (st.p + 1) % 5;
+        paint(b, st.p);
+      });
+      b.addEventListener('contextmenu', e => {
+        e.preventDefault();
+        state.ch[ch].steps[i].p = 0;
+        paint(b, 0);
+      });
+      wrap.appendChild(b);
+      gridCells[ch].push(b);
+    }
+  }
+  if (lastCol >= state.steps) setPlayhead(-1);
+}
+
+function paint(el, p) {
+  el.classList.remove('p1', 'p2', 'p3', 'p4');
+  if (p > 0) el.classList.add('p' + p);
+}
+
+function init() {
+  buildFxUI();
+  buildSeqUI();
+
+  $('#playBtn').addEventListener('click', play);
+  $('#stopBtn').addEventListener('click', stopPlayback);
+  $('#resetBtn').addEventListener('click', () => { curStep = 0; loopIdx = 0; setPlayhead(-1); });
+  $('#randBtn').addEventListener('click', randomize);
+
+  $('#bpm').addEventListener('change', () => {
+    let v = +$('#bpm').value;
+    if (isNaN(v)) v = 132;
+    v = Math.min(220, Math.max(60, v));
+    $('#bpm').value = v;
+    state.bpm = v;
+    if (audio) audio.g.dly.delayTime.value = (60 / v) / 2;
+  });
+  $('#len').addEventListener('change', () => {
+    state.steps = +$('#len').value;
+    if (curStep >= state.steps) curStep = 0;
+    buildGrid();
+  });
+  $('#swing').addEventListener('input', e => { state.swing = e.target.value / 100; });
+  $('#human').addEventListener('input', e => { state.humanize = e.target.value / 100; });
+  $('#seed').addEventListener('change', () => { state.seed = +$('#seed').value | 0; });
+
+  $('#drive').addEventListener('input', e => {
+    state.master.drive = e.target.value / 100;
+    if (audio) audio.g.drive.curve = driveCurve(state.master.drive);
+  });
+  $('#dlyOn').addEventListener('change', e => {
+    state.master.delayOn = e.target.checked;
+    if (audio) audio.g.send.gain.value = state.master.delayOn ? state.master.delayMix : 0;
+  });
+  $('#dlyMix').addEventListener('input', e => {
+    state.master.delayMix = e.target.value / 100;
+    if (audio && state.master.delayOn) audio.g.send.gain.value = state.master.delayMix;
+  });
+
+  $('#expMix').addEventListener('click', exportMix);
+  $('#expKick').addEventListener('click', () => exportChannel('kick'));
+  $('#expSnare').addEventListener('click', () => exportChannel('snare'));
+  $('#expHat').addEventListener('click', () => exportChannel('hat'));
+  $('#expCym').addEventListener('click', () => exportChannel('cym'));
+
+  randomize();
+}
+
+document.addEventListener('DOMContentLoaded', init);
+</script>
+</body>
+</html>

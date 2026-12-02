@@ -78,6 +78,7 @@
 <section>
   <h2>Sequencer <span style="float:right;color:var(--dim);text-transform:none;letter-spacing:0">click: prob 100→75→50→25→off · right-click: clear</span></h2>
   <div id="seq"></div>
+  <div class="hint">SAMPLE channel: click <b>Load</b> to pick any audio file, choose a slice mode (Auto chops at transients); step <i>i</i> triggers slice <i>i</i> mod N.</div>
 </section>
 
 <section>
@@ -101,6 +102,7 @@
       <button id="expSnare">Snare</button>
       <button id="expHat">Hi-Hat</button>
       <button id="expCym">Cymbal</button>
+      <button id="expSmp">Sample</button>
     </div>
   </div>
   <div id="status"></div>
@@ -112,13 +114,22 @@
 
 /* ============================== constants & state ============================== */
 
-const CHS = ['kick', 'snare', 'hat', 'cym'];
+const CHS = ['kick', 'snare', 'hat', 'cym', 'smp'];
 const CH_INFO = {
   kick:  { label: 'KICK',   vol: 0.9  },
   snare: { label: 'SNARE',  vol: 0.8  },
   hat:   { label: 'HI-HAT', vol: 0.5  },
-  cym:   { label: 'CYMBAL', vol: 0.45 }
+  cym:   { label: 'CYMBAL', vol: 0.45 },
+  smp:   { label: 'SAMPLE', vol: 0.8  }
 };
+const KNOBS = {
+  kick:  [['Vol', 'vol'], ['Tune', 'tune'], ['Dec', 'decay'], ['Tone', 'tone']],
+  snare: [['Vol', 'vol'], ['Tune', 'tune'], ['Dec', 'decay'], ['Tone', 'tone']],
+  hat:   [['Vol', 'vol'], ['Tune', 'tune'], ['Dec', 'decay'], ['Tone', 'tone']],
+  cym:   [['Vol', 'vol'], ['Tune', 'tune'], ['Dec', 'decay'], ['Tone', 'tone']],
+  smp:   [['Vol', 'vol'], ['Rate', 'tune'], ['Gate', 'decay'], ['Flt', 'tone']]
+};
+const sampleState = { buffer: null, name: '', slices: [], mode: 'AUTO' };
 const PROBS = [0, 0.25, 0.5, 0.75, 1];
 const FX = [
   { id: 'stutter', label: 'Stutter' },
@@ -253,11 +264,12 @@ function applyMix(g) {
 
 /* ============================== drum synthesis (Microtonic-inspired) ============================== */
 
-function trig(g, ch, when, vel, pm, dest) {
+function trig(g, ch, when, vel, pm, dest, step) {
   if (ch === 'kick') vKick(g, when, vel, pm, dest);
   else if (ch === 'snare') vSnare(g, when, vel, pm, dest);
   else if (ch === 'hat') vHat(g, when, vel, pm, dest);
-  else vCym(g, when, vel, pm, dest);
+  else if (ch === 'cym') vCym(g, when, vel, pm, dest);
+  else vSmp(g, when, vel, pm, dest, step || 0);
 }
 
 function vKick(g, when, vel, pm, dest) {
@@ -350,6 +362,100 @@ function vCym(g, when, vel, pm, dest) {
   n.start(when); n.stop(when + dec);
 }
 
+function vSmp(g, when, vel, pm, dest, step) {
+  const c = g.ctx, p = state.ch.smp, s = sampleState;
+  if (!s.buffer) return;
+  const rate = Math.pow(2, (p.tune - 0.5) * 2) * pm;
+  let t0 = 0, base = s.buffer.duration;
+  const n = s.slices.length;
+  if (n) {
+    const sl = s.slices[step % n];
+    t0 = sl.t0;
+    base = sl.t1 - sl.t0;
+  }
+  const dur = Math.max(0.02, base * (0.1 + p.decay * 1.9));
+  const src = c.createBufferSource();
+  src.buffer = s.buffer;
+  src.playbackRate.value = rate;
+  const f = c.createBiquadFilter(); f.type = 'lowpass';
+  f.frequency.value = Math.min(18000, 500 * Math.pow(2, p.tone * 5));
+  const e = c.createGain();
+  e.gain.setValueAtTime(vel, when);
+  e.gain.exponentialRampToValueAtTime(Math.max(0.001, vel * 0.6), when + dur);
+  e.gain.exponentialRampToValueAtTime(0.001, when + dur + 0.02);
+  src.connect(f); f.connect(e); e.connect(dest);
+  src.start(when, t0);
+  src.stop(when + dur / rate + 0.03);
+}
+
+async function loadSampleFile(file) {
+  const ab = await file.arrayBuffer();
+  const ctx = audio ? audio.ctx : new OfflineAudioContext(1, 1, 44100);
+  const buf = await ctx.decodeAudioData(ab);
+  sampleState.buffer = buf;
+  sampleState.name = file.name;
+  applySliceMode();
+  buildGrid();
+}
+
+function applySliceMode() {
+  const b = sampleState.buffer;
+  if (!b || sampleState.mode === 'OFF') { sampleState.slices = []; return; }
+  if (sampleState.mode === 'AUTO') {
+    sampleState.slices = detectSlices(b);
+  } else {
+    const cnt = +sampleState.mode;
+    const d = b.duration / cnt;
+    sampleState.slices = Array.from({ length: cnt }, (_, k) => ({ t0: k * d, t1: (k + 1) * d }));
+  }
+}
+
+function toSlices(buffer, times) {
+  const out = [];
+  for (let k = 0; k < times.length; k++) {
+    out.push({ t0: times[k], t1: (k + 1 < times.length) ? times[k + 1] : buffer.duration });
+  }
+  return out;
+}
+
+function detectSlices(buffer) {
+  const nCh = buffer.numberOfChannels, len = buffer.length, sr = buffer.sampleRate;
+  const mono = new Float32Array(len);
+  for (let i = 0; i < len; i++) {
+    let s = 0;
+    for (let c = 0; c < nCh; c++) s += buffer.getChannelData(c)[i];
+    mono[i] = s / nCh;
+  }
+  const hop = Math.max(1, Math.floor(sr * 0.005));
+  const frames = Math.floor(len / hop);
+  const flux = new Float32Array(frames);
+  let prev = 0;
+  for (let f = 0; f < frames; f++) {
+    let e = 0;
+    for (let j = 0; j < hop; j++) { const v = mono[f * hop + j]; e += v * v; }
+    flux[f] = Math.max(0, e - prev);
+    prev = e;
+  }
+  const sorted = Array.from(flux).sort((a, b) => a - b);
+  const minGap = Math.max(1, Math.floor(sr * 0.07) / hop);
+  let thr = sorted[Math.floor(frames * 0.5)] * 4 + 1e-9;
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const peaks = [];
+    let last = -1e9;
+    for (let f = 1; f < frames; f++) {
+      if (flux[f] > thr && f - last > minGap) { peaks.push(f * hop / sr); last = f; }
+    }
+    if (peaks.length >= 4 && peaks.length <= 32) {
+      if (peaks[0] > 0.02) peaks.unshift(0);
+      if (peaks.length > 32) peaks.length = 32;
+      return toSlices(buffer, peaks);
+    }
+    thr *= 1.6;
+  }
+  const cnt = 16, d = buffer.duration / cnt;
+  return Array.from({ length: cnt }, (_, k) => ({ t0: k * d, t1: (k + 1) * d }));
+}
+
 /* ============================== sequencer & glitch engine ============================== */
 
 function pickFx(rng) {
@@ -373,19 +479,19 @@ function scheduleStep(g, i, when, loop) {
     if (state.humanize > 0) vel *= 1 - rng() * state.humanize * 0.6;
     let t = when;
     if (state.humanize > 0) t += (rng() - 0.5) * state.humanize * 0.018;
-    fireVoice(g, ch, t, vel, fxId);
+    fireVoice(g, ch, t, vel, fxId, i);
   }
 }
 
-function fireVoice(g, ch, t, vel, fx) {
+function fireVoice(g, ch, t, vel, fx, step) {
   const six = sixteenth();
   let dest = g.chIn[ch];
   if (fx === 'ring') {
-    trig(g, ch, t, vel, 1, g.ringIn);
+    trig(g, ch, t, vel, 1, g.ringIn, step);
     return;
   }
   if (fx === 'crush') {
-    trig(g, ch, t, vel, 1, g.crushIn);
+    trig(g, ch, t, vel, 1, g.crushIn, step);
     return;
   }
   if (fx === 'retrig') {
@@ -393,7 +499,7 @@ function fireVoice(g, ch, t, vel, fx) {
     const n = 2 + Math.round(d.depth * 5);
     const iv = six / (2 + Math.round(d.depth * 4));
     for (let k = 0; k < n; k++) {
-      trig(g, ch, t + k * iv, vel * Math.pow(0.82, k), Math.pow(2, k * d.depth * 7 / 12), dest);
+      trig(g, ch, t + k * iv, vel * Math.pow(0.82, k), Math.pow(2, k * d.depth * 7 / 12), dest, step);
     }
     return;
   }
@@ -402,7 +508,7 @@ function fireVoice(g, ch, t, vel, fx) {
     const n = 2 + Math.round(d.depth * 6);
     const iv = six / 2;
     for (let k = 0; k < n; k++) {
-      trig(g, ch, t + k * iv, vel * Math.pow(0.9, k), 1, dest);
+      trig(g, ch, t + k * iv, vel * Math.pow(0.9, k), 1, dest, step);
     }
     return;
   }
@@ -417,10 +523,10 @@ function fireVoice(g, ch, t, vel, fx) {
       vg.gain.setValueAtTime(1, t + k * period);
       vg.gain.setValueAtTime(0, t + (k + 0.5) * period);
     }
-    trig(g, ch, t, vel, 1, vg);
+    trig(g, ch, t, vel, 1, vg, step);
     return;
   }
-  trig(g, ch, t, vel, 1, dest);
+  trig(g, ch, t, vel, 1, dest, step);
 }
 
 /* ============================== transport ============================== */
@@ -567,6 +673,10 @@ async function exportMix() {
 }
 
 async function exportChannel(ch) {
+  if (ch === 'smp' && !sampleState.buffer) {
+    setStatus('Load a sample into the SAMPLE channel first.');
+    return;
+  }
   const bars = +$('#bars').value;
   setStatus('Rendering ' + CH_INFO[ch].label.toLowerCase() + '…');
   try {
@@ -593,10 +703,13 @@ function randomize() {
     } else if (ch === 'hat') {
       for (let i = 0; i < 32; i += 2) row[i].p = 2 + Math.floor(rng() * 3);
       for (let i = 1; i < 32; i += 2) if (rng() < 0.4) row[i].p = 1 + Math.floor(rng() * 2);
-    } else {
+    } else if (ch === 'cym') {
       row[0].p = 3;
       if (rng() < 0.6) row[8 + (rng() < 0.5 ? 0 : 16)].p = 3;
       for (let i = 0; i < 32; i++) if (row[i].p === 0 && rng() < 0.05) row[i].p = 2;
+    } else {
+      for (let i = 0; i < 32; i += 4) if (rng() < 0.8) row[i].p = 3 + Math.floor(rng() * 2);
+      for (let i = 0; i < 32; i++) if (row[i].p === 0 && rng() < 0.1) row[i].p = 1 + Math.floor(rng() * 2);
     }
   }
   buildGrid();
@@ -660,6 +773,47 @@ function buildSeqUI() {
     name.className = 'name'; name.textContent = CH_INFO[ch].label;
     row.appendChild(name);
 
+    if (ch === 'smp') {
+      const fileIn = document.createElement('input');
+      fileIn.type = 'file'; fileIn.accept = 'audio/*';
+      fileIn.style.display = 'none'; fileIn.id = 'smp-file';
+      const load = document.createElement('button');
+      load.className = 'mini'; load.textContent = 'Load';
+      load.addEventListener('click', () => fileIn.click());
+      const fname = document.createElement('span');
+      fname.id = 'smp-name';
+      fname.style.cssText = 'color:var(--dim);font-size:11px;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+      fname.textContent = 'no file';
+      const sliceSel = document.createElement('select');
+      sliceSel.id = 'smp-slices';
+      for (const [v, t] of [['OFF', 'No slices'], ['4', '4 slices'], ['8', '8 slices'], ['16', '16 slices'], ['32', '32 slices'], ['AUTO', 'Auto (transients)']]) {
+        const o = document.createElement('option');
+        o.value = v; o.textContent = t;
+        if (v === 'AUTO') o.selected = true;
+        sliceSel.appendChild(o);
+      }
+      sampleState.mode = 'AUTO';
+      sliceSel.addEventListener('change', () => {
+        sampleState.mode = sliceSel.value;
+        applySliceMode();
+        buildGrid();
+      });
+      fileIn.addEventListener('change', async () => {
+        if (!fileIn.files.length) return;
+        load.textContent = '…';
+        try {
+          await loadSampleFile(fileIn.files[0]);
+          fname.textContent = sampleState.name;
+        } catch (e) {
+          fname.textContent = 'decode failed';
+          setStatus('Could not decode file: ' + e.message);
+        }
+        load.textContent = 'Load';
+      });
+      row.appendChild(load); row.appendChild(fileIn);
+      row.appendChild(sliceSel); row.appendChild(fname);
+    }
+
     const m = document.createElement('button');
     m.className = 'mini'; m.textContent = 'M';
     m.addEventListener('click', () => {
@@ -674,10 +828,12 @@ function buildSeqUI() {
     });
     row.appendChild(m); row.appendChild(so);
 
-    row.appendChild(mkCtl('Vol', s.vol, v => { s.vol = v; if (audio) applyMix(audio.g); }));
-    row.appendChild(mkCtl('Tune', s.tune, v => { s.tune = v; }));
-    row.appendChild(mkCtl('Dec', s.decay, v => { s.decay = v; }));
-    row.appendChild(mkCtl('Tone', s.tone, v => { s.tone = v; }));
+    for (const [lab, key] of KNOBS[ch]) {
+      row.appendChild(mkCtl(lab, s[key], v => {
+        s[key] = v;
+        if (key === 'vol' && audio) applyMix(audio.g);
+      }));
+    }
 
     const steps = document.createElement('div');
     steps.className = 'steps';
@@ -704,7 +860,12 @@ function buildGrid() {
     for (let i = 0; i < state.steps; i++) {
       const b = document.createElement('button');
       b.className = 'step' + (i % 4 === 0 ? ' q' : '');
-      b.title = CH_INFO[ch].label + ' step ' + (i + 1) + ' — click to cycle probability';
+      let title = CH_INFO[ch].label + ' step ' + (i + 1) + ' — click to cycle probability';
+      if (ch === 'smp' && sampleState.slices.length) {
+        const n = sampleState.slices.length;
+        title += ' · slice ' + ((i % n) + 1) + '/' + n;
+      }
+      b.title = title;
       paint(b, state.ch[ch].steps[i].p);
       b.addEventListener('click', () => {
         const st = state.ch[ch].steps[i];
@@ -774,6 +935,7 @@ function init() {
   $('#expSnare').addEventListener('click', () => exportChannel('snare'));
   $('#expHat').addEventListener('click', () => exportChannel('hat'));
   $('#expCym').addEventListener('click', () => exportChannel('cym'));
+  $('#expSmp').addEventListener('click', () => exportChannel('smp'));
 
   randomize();
 }

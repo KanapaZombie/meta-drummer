@@ -9,6 +9,8 @@ The workflow borrows deliberately from three tools:
 - **Glitch2** — the effects section: a probabilistic slice engine. On every 16th step, each enabled effect rolls against its own probability; a hit wins and gets processed by stutter, retrigger, gate, ring-mod or bitcrush.
 - **Microtonic** — the sound design: all four drums are synthesized from oscillators, noise and envelopes (no samples), each shaped by four macro knobs (Vol / Tune / Decay / Tone). Metallic, synthetic, punchy — not realistic.
 
+On top of that sits a fifth **SAMPLE channel**: load your own breakbeat loop, slice it (fixed divisions or automatic transient detection), and play the slices through the same probabilistic glitch engine — see [Sample channel & slicer](#sample-channel--slicer).
+
 ---
 
 ## 1. Architecture overview
@@ -24,9 +26,9 @@ The workflow borrows deliberately from three tools:
                  └──────────────┬──────────────┘  rolls in playback AND export
                                 │ trigger(voice, time, vel, pitch)
      ┌──────────────────────────▼───────────────────────────┐
-     │ 4 voice buses (kick / snare / hat / cym)             │
+     │ 5 voice buses (kick/snare/hat/cym/sample)            │
      │   each: gain ← mute/solo/vol                         │
-     │ voices: pure Web Audio synthesis (osc + noise + env) │
+     │ voices: Web Audio synthesis + sample-slice playback  │
      └──────────────────────────┬───────────────────────────┘
                                 │ per-step routing (Glitch engine)
         ┌───────────────┬───────┴───────┬──────────────┐
@@ -54,6 +56,20 @@ Key design decisions:
 - **No AudioWorklet, no fetch, no modules:** the bitcrusher is a quantizing `WaveShaper` curve,
   so the app runs identically whether served over http(s) or opened directly from disk
   (`file://`).
+
+## Sample channel & slicer
+
+The fifth channel, **SAMPLE**, runs your own material through the identical probability + glitch machinery:
+
+1. Click **Load** in the SAMPLE row and pick any audio file the browser can decode (wav, mp3, ogg, flac…).
+2. Pick a slice mode:
+   - **No slices** — each trigger fires the whole loop as a one-shot;
+   - **4 / 8 / 16 / 32** — equal divisions of the loop;
+   - **Auto (transients)** — onset detection (spectral-flux style energy envelope, 5 ms hop, 70 ms minimum gap, adaptive threshold, capped at 32 slices) chops the loop at its hits.
+3. Each grid step triggers the matching slice (step *i* → slice *i* mod N), so a 16-step pattern at 100 % plays the loop in order — then probability, stutter, retrig (pitch-shifted via playback rate), gate, ring mod and bitcrush chop it into something new.
+4. Knobs: **Rate** (speed/pitch), **Gate** (slice length, 0.1–2× — from tight clicks to overlapping bleeds), **Flt** (lowpass), **Vol**.
+
+The SAMPLE channel is included in the full-mix export and has its own 44.1 kHz / 16-bit mono stem export, deterministically identical to playback like every other channel.
 
 ## 2. Technology stack recommendation
 
@@ -138,16 +154,32 @@ Short term
 
 Medium term
 
-- [ ] Sample import: drag a break onto a channel and let the same prob/glitch engine slice it
+- [x] Sample channel: upload a breakbeat, auto/fixed slicing, slices through the full prob/glitch engine
+- [ ] Drag-and-drop sample loading onto the channel row
 - [ ] Per-channel FX inserts (independent crush/ring per voice bus)
 - [ ] Euclidean fill generator and probability morphing over time
 - [ ] Stereo width / per-voice pan, send reverb (free convolution with generated impulses)
 
 Long term
 
-- [ ] JUCE/C++ port as a VST3/CLAP plugin reusing the same scheduler + synthesis design
+- [ ] JUCE/C++ port as a VST3/CLAP plugin reusing the same scheduler + synthesis design (plan below)
 - [ ] MIDI out (trigger external hardware from the probabilistic engine)
 - [ ] Project file format and drag-and-drop DAW interchange (stems + tempo map)
+
+### VST3/CLAP port plan (Ableton Live)
+
+The web engine was deliberately shaped to port 1:1. Concrete steps:
+
+1. **Skeleton** — JUCE 8 + CMake: `juce_add_plugin` with VST3 + Standalone targets, stereo out, `JUCE_VST3_CAN_REPLACE_VST2=0`.
+2. **Scheduler** — the lookahead loop becomes sample-exact scheduling inside `processBlock`: maintain `nextStepSample`, fire voices whose timestamp falls in the current block. Keep `stepRng(seed, loop, step)` **byte-identical** to the JS version so exported patterns reproduce in the plugin.
+3. **Voices** — each `v*()` function becomes a small voice class (`KickVoice`, `SnareVoice`, …, `SliceVoice`) rendering into the block; the noise buffer is generated once at init.
+4. **Glitch engine** — ring mod → `juce::dsp::Oscillator` modulating a gain; crush → quantization on the block; stutter/retrig/gate stay at the scheduling level exactly as here.
+5. **Parameters** — every knob becomes an `AudioProcessorValueTreeState` parameter; per-step probability grid stored in a `ValueTree` for undo/serialize.
+6. **UI** — fastest path: `WebBrowserComponent` hosting this very `index.html` (relaying control changes via `window.webkit.messageHandlers`-style bridge), native `Component` UI later.
+7. **Sample channel** — `AudioFormatManager` drag-drop loader + the same onset slicer ported to C++ (it is ~40 lines).
+8. **Build & validate** — `cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --config Release`, then `pluginval --strictness-level 10` before loading in Live.
+
+Estimated scope: ~1500–2000 lines of C++ on top of JUCE; the hard design decisions (deterministic scheduling, routing-based glitch, probability model) are already solved here.
 
 ## License
 

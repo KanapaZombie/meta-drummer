@@ -179,38 +179,18 @@ function makeNoise(ctx) {
 
 /* ============================== audio graph ============================== */
 
-const WORKLET_SRC = `
-class Crusher extends AudioWorkletProcessor {
-  static get parameterDescriptors() {
-    return [{ name: 'amount', defaultValue: 0.5, minValue: 0, maxValue: 1 }];
+function crushCurve(amount) {
+  const n = 4096, curve = new Float32Array(n);
+  const bits = Math.max(2, 16 - amount * 13);
+  const lv = Math.pow(2, bits);
+  for (let i = 0; i < n; i++) {
+    const x = (i / (n - 1)) * 2 - 1;
+    curve[i] = Math.round(x * lv) / lv;
   }
-  constructor() {
-    super();
-    this.cnt = [];
-    this.holdV = [];
-  }
-  process(inputs, outputs, params) {
-    const inp = inputs[0], out = outputs[0], amt = params.amount[0];
-    const bits = Math.max(2, 16 - amt * 13);
-    const lv = Math.pow(2, bits);
-    const hold = Math.max(1, Math.round(1 + amt * 20));
-    if (!inp || !inp.length) { for (const o of out) o.fill(0); return true; }
-    for (let c = 0; c < out.length; c++) {
-      if (this.cnt[c] === undefined) { this.cnt[c] = 0; this.holdV[c] = 0; }
-      const src = inp[Math.min(c, inp.length - 1)], dst = out[c];
-      for (let s = 0; s < dst.length; s++) {
-        if (this.cnt[c] % hold === 0) this.holdV[c] = Math.round(src[s] * lv) / lv;
-        dst[s] = this.holdV[c];
-        this.cnt[c]++;
-      }
-    }
-    return true;
-  }
+  return curve;
 }
-registerProcessor('crusher', Crusher);
-`;
 
-async function buildGraph(ctx) {
+function buildGraph(ctx) {
   const g = { ctx, soloChannel: null };
 
   g.bus = ctx.createGain(); g.bus.gain.value = 0.9;
@@ -245,10 +225,8 @@ async function buildGraph(ctx) {
   g.ringIn.connect(g.ringGain); g.ringGain.connect(g.bus);
   g.ringOsc.start();
 
-  const blob = new Blob([WORKLET_SRC], { type: 'application/javascript' });
-  await ctx.audioWorklet.addModule(URL.createObjectURL(blob));
-  g.crusher = new AudioWorkletNode(ctx, 'crusher');
-  g.crusher.parameters.get('amount').value = state.fx.crush.depth;
+  g.crusher = ctx.createWaveShaper();
+  g.crusher.curve = crushCurve(state.fx.crush.depth);
   g.crushIn = ctx.createGain();
   g.crushIn.connect(g.crusher); g.crusher.connect(g.bus);
 
@@ -474,19 +452,26 @@ function transportTick() {
 }
 
 async function play() {
-  const a = await ensureAudio();
-  if (a.ctx.state === 'suspended') await a.ctx.resume();
-  if (playing) return;
-  playing = true;
-  loopIdx = 0;
-  nextTime = a.ctx.currentTime + 0.06;
-  timer = setInterval(transportTick, TICK_MS);
-  requestAnimationFrame(draw);
+  try {
+    const a = await ensureAudio();
+    if (a.ctx.state === 'suspended') await a.ctx.resume();
+    if (playing) return;
+    playing = true;
+    loopIdx = 0;
+    nextTime = a.ctx.currentTime + 0.06;
+    timer = setInterval(transportTick, TICK_MS);
+    $('#playBtn').classList.add('on');
+    requestAnimationFrame(draw);
+  } catch (e) {
+    playing = false;
+    setStatus('Audio could not start: ' + e.message);
+  }
 }
 
 function stopPlayback() {
   playing = false;
   if (timer) { clearInterval(timer); timer = null; }
+  $('#playBtn').classList.remove('on');
   setPlayhead(-1);
 }
 
@@ -651,7 +636,7 @@ function buildFxUI() {
       s.depth = v;
       if (audio) {
         if (f.id === 'ring') audio.g.ringOsc.frequency.value = ringFreq();
-        if (f.id === 'crush') audio.g.crusher.parameters.get('amount').value = v;
+        if (f.id === 'crush') audio.g.crusher.curve = crushCurve(v);
       }
     });
     box.appendChild(lb);
@@ -742,6 +727,8 @@ function paint(el, p) {
   el.classList.remove('p1', 'p2', 'p3', 'p4');
   if (p > 0) el.classList.add('p' + p);
 }
+
+window.addEventListener('error', e => setStatus('Error: ' + e.message));
 
 function init() {
   buildFxUI();

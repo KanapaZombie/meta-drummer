@@ -51,6 +51,9 @@ Key design decisions:
 - **Glitch effects are routing decisions**, not inserts: an affected step's voices are simply
   routed through the ring-mod or crush bus, or re-fired as accelerated repeats (stutter /
   retrig) or chopped by a square-wave gain (gate). This keeps the DSP trivially cheap.
+- **No AudioWorklet, no fetch, no modules:** the bitcrusher is a quantizing `WaveShaper` curve,
+  so the app runs identically whether served over http(s) or opened directly from disk
+  (`file://`).
 
 ## 2. Technology stack recommendation
 
@@ -100,12 +103,14 @@ no bundler, no `node_modules`.
 
 There is nothing to build.
 
-- **Run:** double-click `index.html`, or serve the folder:
+- **Run:** double-click `index.html` — that's all. The app is plain HTML/JS with no modules,
+  no fetches and no AudioWorklet, so it works from `file://`. If you prefer a local server:
   ```bash
   python3 -m http.server 8000   # then open http://localhost:8000
   ```
-- **Browser support:** any current Chrome, Edge, Firefox or Safari (needs `AudioWorklet` and
-  `OfflineAudioContext`, i.e. ~2021+). Audio starts on the first Play click (browser autoplay policy).
+- **Browser support:** any current Chrome, Edge, Firefox or Safari (needs `OfflineAudioContext`,
+  i.e. ~2019+). Audio starts on the first Play click (browser autoplay policy).
+- **If something fails,** the status line at the bottom shows the error message.
 
 ## 6. Export workflow
 
